@@ -127,6 +127,18 @@ export interface SceneState {
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
 
+function getContrastingInk(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return DEFAULT_COLORS.ink;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const toLinear = (c: number): number =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return luminance > 0.42 ? '#0B0B0D' : '#F4F3EF';
+}
+
 export const useSceneStore = create<SceneState>((set) => ({
   look: DEFAULT_LOOK,
   colorPreset: 'monochrome',
@@ -152,6 +164,8 @@ export const useSceneStore = create<SceneState>((set) => ({
       colors: {
         ...state.colors,
         [key]: value,
+        // Keep UI copy & controls legible when user picks a custom light/dark canvas color
+        ...(key === 'background' ? { ink: getContrastingInk(value) } : {}),
       },
     })),
 

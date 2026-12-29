@@ -10,10 +10,10 @@ const config: Config = {
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       colors: {
-        canvas: 'var(--color-bg)',
-        ink: 'var(--color-ink)',
-        liquid: 'var(--color-liquid)',
-        accent: 'var(--color-accent)',
+        canvas: 'rgb(var(--color-bg-rgb) / <alpha-value>)',
+        ink: 'rgb(var(--color-ink-rgb) / <alpha-value>)',
+        liquid: 'rgb(var(--color-liquid-rgb) / <alpha-value>)',
+        accent: 'rgb(var(--color-accent-rgb) / <alpha-value>)',
       },
       transitionTimingFunction: {
         editorial: 'cubic-bezier(0.22, 1, 0.36, 1)',
