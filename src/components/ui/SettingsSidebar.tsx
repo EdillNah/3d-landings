@@ -45,7 +45,7 @@ function ToggleSwitch({ checked, label, hint, onToggle }: ToggleSwitchProps) {
     <div className="flex items-center justify-between gap-3 py-1.5">
       <div className="min-w-0">
         <p className="font-sans text-xs font-medium text-ink">{label}</p>
-        {hint ? <p className="font-sans text-[11px] text-ink/50">{hint}</p> : null}
+        {hint ? <p className="font-sans text-[11px] text-ink/65">{hint}</p> : null}
       </div>
       <button
         type="button"
@@ -53,14 +53,14 @@ function ToggleSwitch({ checked, label, hint, onToggle }: ToggleSwitchProps) {
         aria-checked={checked}
         aria-label={label}
         onClick={() => onToggle(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-200 ${
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 ${
           checked
             ? 'border-ink bg-ink'
             : 'border-ink/30 bg-ink/15 hover:bg-ink/20'
         }`}
       >
         <span
-          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform duration-200 ${
+          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform duration-150 ease-editorial ${
             checked
               ? 'translate-x-[18px] bg-canvas'
               : 'translate-x-[2px] bg-ink/80'
@@ -91,7 +91,26 @@ export function SettingsSidebar() {
 
   const panelRef = useRef<HTMLElement>(null);
   const backdropRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const hasMountedRef = useRef(false);
+
+  // Move focus inside once visible, and restore focus to trigger on close (better-accessibility)
+  useEffect(() => {
+    if (!hasMountedRef.current) return;
+    if (sidebarOpen) {
+      returnFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const frame = requestAnimationFrame(() => {
+        closeButtonRef.current?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    } else if (returnFocusRef.current) {
+      returnFocusRef.current.focus({ preventScroll: true });
+      returnFocusRef.current = null;
+    }
+    return undefined;
+  }, [sidebarOpen]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -130,21 +149,23 @@ export function SettingsSidebar() {
         },
         (context) => {
           const reduceMotion = Boolean(context.conditions?.reduceMotion);
-          const duration = reduceMotion ? 0.01 : sidebarOpen ? 0.44 : 0.3;
-          const ease = sidebarOpen ? 'power3.out' : 'power2.in';
+          // transitions-polish open/close asymmetry: panel open 400ms / close 350ms, both smooth-out
+          const duration = reduceMotion ? 0.01 : sidebarOpen ? 0.4 : 0.35;
+          const backdropDuration = reduceMotion ? 0.01 : sidebarOpen ? 0.25 : 0.15;
 
           gsap.to(panel, {
             xPercent: sidebarOpen ? 0 : 104,
             autoAlpha: sidebarOpen ? 1 : 0,
             duration,
-            ease,
+            ease: 'power3.out',
             overwrite: true,
           });
 
           if (backdrop) {
             gsap.to(backdrop, {
               autoAlpha: sidebarOpen ? 1 : 0,
-              duration: reduceMotion ? 0.01 : 0.24,
+              duration: backdropDuration,
+              ease: 'power2.out',
               overwrite: true,
             });
           }
@@ -165,6 +186,8 @@ export function SettingsSidebar() {
         ref={backdropRef}
         type="button"
         aria-label="Close settings sidebar"
+        tabIndex={sidebarOpen ? 0 : -1}
+        inert={!sidebarOpen}
         onClick={() => setSidebarOpen(false)}
         className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[2px] md:hidden ${
           sidebarOpen ? 'pointer-events-auto' : 'pointer-events-none'
@@ -177,32 +200,34 @@ export function SettingsSidebar() {
         role="complementary"
         aria-label="Scene inspector settings"
         aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
         className={`frosted-sidebar fixed bottom-3 right-3 top-3 z-50 flex w-[min(320px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border shadow-[0_18px_56px_rgba(0,0,0,0.16)] ${
           sidebarOpen ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-ink/10 px-5 py-4">
-          <div>
+          <div className="min-w-0">
             <h2 className="font-sans text-xs font-semibold tracking-tight text-ink">
               Inspector
             </h2>
-            <p className="font-sans text-[11px] text-ink/55">
+            <p className="font-sans text-[11px] text-ink/65">
               Live WebGL2 material &amp; shader controls
             </p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close inspector"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-ink/12 text-ink/70 transition-colors hover:bg-ink hover:text-canvas"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-ink/15 text-ink/75 transition-colors duration-150 hover:bg-ink hover:text-canvas"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         {/* Scrollable body inside locked viewport */}
-        <div className="inspector-scroll flex-1 space-y-6 overflow-y-auto px-5 py-4">
+        <div className="inspector-scroll flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-4">
           {/* 1. Look / Material */}
           <section aria-labelledby="section-look">
             <h3
@@ -252,7 +277,7 @@ export function SettingsSidebar() {
               >
                 Color Theme
               </h3>
-              <span className="tabular-mono text-[10px] text-ink/50">{colorPreset}</span>
+              <span className="tabular-mono text-[10px] text-ink/65">{colorPreset}</span>
             </div>
 
             <div className="mb-4 grid grid-cols-3 gap-1.5">
@@ -413,10 +438,10 @@ export function SettingsSidebar() {
           <button
             type="button"
             onClick={resetDefaults}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-ink/20 bg-transparent px-4 py-2 font-sans text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-canvas"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-ink/20 bg-transparent px-4 py-2 font-sans text-xs font-medium text-ink transition-colors duration-150 hover:bg-ink hover:text-canvas active:scale-[0.96]"
           >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Reset to Default</span>
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Reset to default</span>
           </button>
         </div>
       </aside>

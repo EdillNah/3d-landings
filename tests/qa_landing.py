@@ -97,6 +97,7 @@ def run_qa() -> int:
 
         assert settings_btn.get_attribute("aria-expanded") == "false", "Sidebar should start closed"
         assert sidebar.get_attribute("aria-hidden") == "true", "Sidebar aria-hidden should start true"
+        assert sidebar.get_attribute("inert") is not None, "Closed sidebar must be inert"
 
         # Hover over center-lower 3D head to exercise pointer raycast & touch shader
         page.mouse.move(720, 560, steps=10)
@@ -105,9 +106,14 @@ def run_qa() -> int:
 
         # Open sidebar via bottom pills Settings button
         settings_btn.click()
-        page.wait_for_timeout(600)
+        page.wait_for_timeout(550)
         assert settings_btn.get_attribute("aria-expanded") == "true", "Sidebar should open"
         assert sidebar.get_attribute("aria-hidden") == "false", "Sidebar aria-hidden should be false"
+        assert sidebar.get_attribute("inert") is None, "Open sidebar must not be inert"
+        focus_inside = page.evaluate(
+            "() => Boolean(document.getElementById('settings-sidebar')?.contains(document.activeElement))"
+        )
+        assert focus_inside, "Opening sidebar should move focus inside panel"
         page.screenshot(path=str(OUT_DIR / "desktop-sidebar-open.png"))
 
         # Select Halftone Dither + Electric Blue
@@ -142,8 +148,8 @@ def run_qa() -> int:
         assert obs_ink.upper() == "#F4F3EF", f"Expected #F4F3EF, got {obs_ink}"
         page.screenshot(path=str(OUT_DIR / "desktop-obsidian.png"))
 
-        # Reset to Default
-        reset_btn = sidebar.get_by_role("button", name="Reset to Default")
+        # Reset to default
+        reset_btn = sidebar.get_by_role("button", name="Reset to default")
         reset_btn.click()
         page.wait_for_timeout(700)
 
@@ -154,10 +160,16 @@ def run_qa() -> int:
         assert reset_bg.upper() == "#F5F4F0", f"Reset expected #F5F4F0, got {reset_bg}"
         assert chrome_btn.get_attribute("aria-pressed") == "true", "Reset should restore Chrome"
 
-        # Close sidebar with Escape key
+        # Close sidebar with Escape key and verify focus returns to trigger
         page.keyboard.press("Escape")
         page.wait_for_timeout(500)
         assert sidebar.get_attribute("aria-hidden") == "true", "Escape should close sidebar"
+        returned_label = page.evaluate(
+            "() => document.activeElement?.getAttribute('aria-label') || ''"
+        )
+        assert returned_label == "Toggle studio settings sidebar", (
+            f"Escape should return focus to Settings trigger, got '{returned_label}'"
+        )
 
         context.close()
 

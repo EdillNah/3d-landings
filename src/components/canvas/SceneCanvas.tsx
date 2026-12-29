@@ -79,7 +79,7 @@ export function SceneCanvas() {
 
   return (
     <CanvasErrorBoundary>
-      <div className="fixed inset-0 z-0 h-svh w-screen overflow-hidden">
+      <div className="fixed inset-0 z-0 h-svh w-full overflow-hidden">
         {contextLost ? (
           <div
             className="flex h-full w-full items-center justify-center bg-canvas text-ink"

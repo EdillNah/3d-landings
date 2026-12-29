@@ -18,13 +18,22 @@
     --font-display: 'Instrument Serif', 'Playfair Display', Georgia, serif;
     --font-ui: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    /* transitions-polish motion tokens */
+    --duration-stagger: 40ms;
+    --duration-micro: 80ms;
+    --duration-quick: 150ms;
+    --duration-fast: 250ms;
+    --duration-medium: 350ms;
+    --duration-slow: 400ms;
+    --duration-very-slow: 500ms;
+    --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   html,
   body,
   #root {
     height: 100svh;
-    width: 100vw;
+    width: 100%;
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -50,7 +59,8 @@
   .editorial-display {
     font-family: var(--font-display);
     letter-spacing: -0.025em;
-    line-height: 0.94;
+    line-height: 0.98;
+    text-wrap: balance;
   }
 
   .frosted-panel {
@@ -94,7 +104,7 @@
   background: var(--color-ink);
   border: 2px solid var(--color-bg);
   box-shadow: 0 1px 4px color-mix(in srgb, var(--color-ink) 25%, transparent);
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--duration-quick) var(--ease-smooth-out);
 }
 
 .editorial-range:hover::-webkit-slider-thumb {
