@@ -99,9 +99,15 @@ def run_qa() -> int:
         assert sidebar.get_attribute("aria-hidden") == "true", "Sidebar aria-hidden should start true"
         assert sidebar.get_attribute("inert") is not None, "Closed sidebar must be inert"
 
-        # Hover over center-lower 3D head to exercise pointer raycast & touch shader
-        page.mouse.move(720, 560, steps=10)
-        page.wait_for_timeout(600)
+        # Sweep cursor in an S-curve across canvas to verify live fluid wake + head ripple
+        page.mouse.move(280, 620, steps=6)
+        page.wait_for_timeout(120)
+        page.mouse.move(520, 460, steps=10)
+        page.wait_for_timeout(120)
+        page.mouse.move(940, 580, steps=12)
+        page.wait_for_timeout(120)
+        page.mouse.move(720, 560, steps=8)
+        page.wait_for_timeout(450)
         page.screenshot(path=str(OUT_DIR / "desktop-default.png"))
 
         # Open sidebar via bottom pills Settings button
@@ -116,11 +122,14 @@ def run_qa() -> int:
         assert focus_inside, "Opening sidebar should move focus inside panel"
         page.screenshot(path=str(OUT_DIR / "desktop-sidebar-open.png"))
 
-        # Select Halftone Dither + Electric Blue
+        # Select Halftone Dither + Electric Blue and sweep pointer to showcase live blue fluid wake
         halftone_btn = sidebar.get_by_role("button", name="Halftone Dither")
         electric_btn = sidebar.get_by_role("button", name="Electric")
         halftone_btn.click()
         electric_btn.click()
+        page.mouse.move(220, 580, steps=6)
+        page.mouse.move(500, 420, steps=10)
+        page.mouse.move(860, 560, steps=10)
         page.wait_for_timeout(900)
 
         assert halftone_btn.get_attribute("aria-pressed") == "true", "Halftone Dither should be active"
