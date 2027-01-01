@@ -15,11 +15,18 @@ import type { LookPreset } from '../../store/useSceneStore';
 import { createProceduralHeadGeometry } from './proceduralHead';
 
 const GLB_PATH = '/models/head.glb';
-const TARGET_BUST_HEIGHT = 2.15;
-const BASE_Y = -0.82;
+const DRACO_DECODER_PATH = '/draco/';
+const TARGET_BUST_HEIGHT = 1.66;
+const BASE_Y = -0.5;
 const LIQUID_BASE_TINT = new THREE.Color('#c8cbd2');
 const MERCURY_BASE_TINT = new THREE.Color('#747782');
-const MATTE_SHEEN_BASE = new THREE.Color('#6a6a72');
+const MATTE_SHEEN_BASE = new THREE.Color('#7b7d86');
+
+// Serve Draco WASM decoder from public/draco/ (zero CDN dependency, zero CORS)
+useGLTF.setDecoderPath(DRACO_DECODER_PATH);
+if (__HAS_HEAD_GLB__) {
+  useGLTF.preload(GLB_PATH, true);
+}
 
 interface HeroHead3DProps {
   prefersReducedMotion: boolean;
@@ -34,36 +41,38 @@ interface HeadMaterialsSet {
   'matte-noir': THREE.MeshPhysicalMaterial;
 }
 
-function createHeadMaterials(uniforms: ReturnType<typeof createHeadEffectUniforms>): HeadMaterialsSet {
+function createHeadMaterials(
+  uniforms: ReturnType<typeof createHeadEffectUniforms>
+): HeadMaterialsSet {
   const chrome = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#f4f4f6'),
     metalness: 1.0,
-    roughness: 0.05,
-    envMapIntensity: 1.55,
+    roughness: 0.06,
+    envMapIntensity: 1.65,
     clearcoat: 0.35,
     clearcoatRoughness: 0.05,
   });
-  patchMaterialWithHeadEffects(chrome, uniforms, 'head-pbr-chrome-v1');
+  patchMaterialWithHeadEffects(chrome, uniforms, 'head-pbr-chrome-v2');
 
   const mercury = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#6b6e78'),
+    color: new THREE.Color('#666a75'),
     metalness: 1.0,
     roughness: 0.14,
-    envMapIntensity: 1.9,
+    envMapIntensity: 1.95,
     clearcoat: 0.9,
     clearcoatRoughness: 0.04,
   });
-  patchMaterialWithHeadEffects(mercury, uniforms, 'head-pbr-mercury-v1');
+  patchMaterialWithHeadEffects(mercury, uniforms, 'head-pbr-mercury-v2');
 
   const liquidMetal = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#c9ccd4'),
     metalness: 0.98,
     roughness: 0.11,
-    envMapIntensity: 1.8,
+    envMapIntensity: 1.85,
     clearcoat: 0.95,
     clearcoatRoughness: 0.04,
   });
-  patchMaterialWithHeadEffects(liquidMetal, uniforms, 'head-pbr-liquid-v1');
+  patchMaterialWithHeadEffects(liquidMetal, uniforms, 'head-pbr-liquid-v2');
 
   const halftoneDither = new THREE.ShaderMaterial({
     uniforms: {
@@ -83,15 +92,15 @@ function createHeadMaterials(uniforms: ReturnType<typeof createHeadEffectUniform
   });
 
   const matteNoir = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#18181c'),
-    metalness: 0.12,
-    roughness: 0.84,
-    envMapIntensity: 0.42,
-    sheen: 0.48,
-    sheenRoughness: 0.62,
-    sheenColor: new THREE.Color('#6a6a72'),
+    color: new THREE.Color('#1a1a1f'),
+    metalness: 0.1,
+    roughness: 0.78,
+    envMapIntensity: 0.55,
+    sheen: 0.58,
+    sheenRoughness: 0.55,
+    sheenColor: new THREE.Color('#7b7d86'),
   });
-  patchMaterialWithHeadEffects(matteNoir, uniforms, 'head-pbr-matte-v1');
+  patchMaterialWithHeadEffects(matteNoir, uniforms, 'head-pbr-matte-v2');
 
   return {
     chrome,
@@ -110,46 +119,62 @@ function disposeMaterials(materials: HeadMaterialsSet): void {
   materials['matte-noir'].dispose();
 }
 
-function normalizeGeometryToBust(source: THREE.BufferGeometry): THREE.BufferGeometry {
-  const cloned = source.clone();
-  cloned.computeBoundingBox();
-  const box = cloned.boundingBox;
-  if (!box) return cloned;
+function extractNormalizedGeometries(root: THREE.Object3D): THREE.BufferGeometry[] {
+  root.updateWorldMatrix(true, true);
 
+  const box = new THREE.Box3().setFromObject(root);
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   box.getSize(size);
   box.getCenter(center);
 
   const scale = size.y > 0.0001 ? TARGET_BUST_HEIGHT / size.y : 1;
-  cloned.translate(-center.x, -center.y, -center.z);
-  cloned.scale(scale, scale, scale);
-  cloned.computeVertexNormals();
-  cloned.computeBoundingBox();
-  cloned.computeBoundingSphere();
-  return cloned;
+  const offsetMatrix = new THREE.Matrix4().makeTranslation(-center.x, -center.y, -center.z);
+  const scaleMatrix = new THREE.Matrix4().makeScale(scale, scale, scale);
+  const normMatrix = new THREE.Matrix4().multiplyMatrices(scaleMatrix, offsetMatrix);
+
+  const collected: THREE.BufferGeometry[] = [];
+  const tempMatrix = new THREE.Matrix4();
+
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh && child.geometry instanceof THREE.BufferGeometry) {
+      const cloned = child.geometry.clone();
+      tempMatrix.multiplyMatrices(normMatrix, child.matrixWorld);
+      cloned.applyMatrix4(tempMatrix);
+
+      if (!cloned.getAttribute('normal')) {
+        cloned.computeVertexNormals();
+      }
+
+      cloned.computeBoundingBox();
+      cloned.computeBoundingSphere();
+      collected.push(cloned);
+    }
+  });
+
+  return collected;
 }
 
 interface HeadMeshProps {
-  geometry: THREE.BufferGeometry;
+  geometries: THREE.BufferGeometry[];
   prefersReducedMotion: boolean;
   isCoarsePointer: boolean;
 }
 
-function InteractiveHeadMesh({
-  geometry,
+function InteractiveHeadMeshes({
+  geometries,
   prefersReducedMotion,
   isCoarsePointer,
 }: HeadMeshProps) {
   const groupRef = useRef<THREE.Group>(null);
-  const meshRef = useRef<THREE.Mesh>(null);
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const activeLookRef = useRef<LookPreset>(useSceneStore.getState().look);
 
   const uniforms = useMemo(() => createHeadEffectUniforms(), []);
   const materials = useMemo(() => createHeadMaterials(uniforms), [uniforms]);
 
   const hoveredRef = useRef(false);
-  const touchTargetRef = useRef(new THREE.Vector3(0, 0.2, 0.65));
+  const touchTargetRef = useRef(new THREE.Vector3(0, 0.2, 0.55));
   const localHitScratch = useMemo(() => new THREE.Vector3(), []);
   const targetBg = useMemo(() => new THREE.Color(DEFAULT_COLORS.background), []);
   const targetInk = useMemo(() => new THREE.Color(DEFAULT_COLORS.ink), []);
@@ -168,24 +193,13 @@ function InteractiveHeadMesh({
     };
   }, [materials]);
 
-  const handlePointerOver = (event: ThreeEvent<PointerEvent>): void => {
+  const updateTouchFromEvent = (event: ThreeEvent<PointerEvent>): void => {
     event.stopPropagation();
     hoveredRef.current = true;
-    const mesh = meshRef.current;
-    if (mesh) {
+    const group = groupRef.current;
+    if (group) {
       localHitScratch.copy(event.point);
-      mesh.worldToLocal(localHitScratch);
-      touchTargetRef.current.copy(localHitScratch);
-    }
-  };
-
-  const handlePointerMove = (event: ThreeEvent<PointerEvent>): void => {
-    event.stopPropagation();
-    hoveredRef.current = true;
-    const mesh = meshRef.current;
-    if (mesh) {
-      localHitScratch.copy(event.point);
-      mesh.worldToLocal(localHitScratch);
+      group.worldToLocal(localHitScratch);
       touchTargetRef.current.copy(localHitScratch);
     }
   };
@@ -196,8 +210,7 @@ function InteractiveHeadMesh({
 
   useFrame((state, rawDelta) => {
     const group = groupRef.current;
-    const mesh = meshRef.current;
-    if (!group || !mesh) return;
+    if (!group) return;
 
     const delta = Math.min(rawDelta, 0.05);
     const store = useSceneStore.getState();
@@ -206,13 +219,18 @@ function InteractiveHeadMesh({
     elapsedRef.current += delta * (prefersReducedMotion ? 0.15 : Math.max(0.25, speed));
     uniforms.uTime.value = elapsedRef.current;
 
-    // Swap material directly on the mesh to avoid React re-renders during live preset changes
+    // Swap material across every mesh directly without React re-renders
     if (activeLookRef.current !== store.look) {
       activeLookRef.current = store.look;
-      mesh.material = materials[store.look];
+      const nextMaterial = materials[store.look];
+      for (let i = 0; i < meshRefs.current.length; i++) {
+        const mesh = meshRefs.current[i];
+        if (mesh) {
+          mesh.material = nextMaterial;
+        }
+      }
     }
 
-    // Smoothly blend liquid vertex displacement & color uniforms
     const desiredLiquid = store.look === 'liquid-metal' ? 1.0 : 0.0;
     uniforms.uLiquidAmount.value = THREE.MathUtils.damp(
       uniforms.uLiquidAmount.value,
@@ -225,14 +243,13 @@ function InteractiveHeadMesh({
     targetInk.set(store.colors.ink);
     targetAccent.set(store.colors.effectAccent);
     targetLiquid.set(store.colors.liquid);
-    const colorLerp = 1 - Math.exp(-delta * 6.5);
+    const colorLerp = 1 - Math.exp(-delta * 7.5);
 
     uniforms.uBgColor.value.lerp(targetBg, colorLerp);
     uniforms.uInkColor.value.lerp(targetInk, colorLerp);
     uniforms.uAccentColor.value.lerp(targetAccent, colorLerp);
     uniforms.uLiquidColor.value.lerp(targetLiquid, colorLerp);
 
-    // Subtle accent tint on reflective/matte looks so theme changes enrich every material
     tintScratch.copy(targetAccent).lerp(LIQUID_BASE_TINT, 0.68);
     materials['liquid-metal'].color.lerp(tintScratch, colorLerp);
     tintScratch.copy(targetAccent).lerp(MERCURY_BASE_TINT, 0.72);
@@ -240,7 +257,7 @@ function InteractiveHeadMesh({
     tintScratch.copy(targetAccent).lerp(MATTE_SHEEN_BASE, 0.45);
     materials['matte-noir'].sheenColor.lerp(tintScratch, colorLerp);
 
-    // Update tactile cursor ripple uniforms in local head space
+    // Update tactile cursor ripple uniforms in local sculpture space
     const touchActive = store.touch.enabled && hoveredRef.current;
     uniforms.uTouchStrength.value = THREE.MathUtils.damp(
       uniforms.uTouchStrength.value,
@@ -264,18 +281,18 @@ function InteractiveHeadMesh({
 
     // Independent motion toggles driven strictly through refs
     if (store.motion.turn && !prefersReducedMotion) {
-      turnAngleRef.current += delta * 0.36 * speed;
+      turnAngleRef.current += delta * 0.34 * speed;
     }
 
     const followEnabled = store.motion.followPointer && !isCoarsePointer && !prefersReducedMotion;
     const targetYaw = followEnabled ? state.pointer.x * 0.36 : 0;
-    const targetPitch = followEnabled ? -state.pointer.y * 0.2 : 0;
+    const targetPitch = followEnabled ? -state.pointer.y * 0.18 : 0;
     lookYawRef.current = THREE.MathUtils.damp(lookYawRef.current, targetYaw, 4.2, delta);
     lookPitchRef.current = THREE.MathUtils.damp(lookPitchRef.current, targetPitch, 4.2, delta);
 
     const floatOffset =
       store.motion.float && !prefersReducedMotion
-        ? Math.sin(elapsedRef.current * 1.15) * 0.065
+        ? Math.sin(elapsedRef.current * 1.15) * 0.055
         : 0;
 
     const pulseScale =
@@ -290,31 +307,38 @@ function InteractiveHeadMesh({
   });
 
   return (
-    <group ref={groupRef} position={[0, BASE_Y, 0.25]}>
-      <mesh
-        ref={meshRef}
-        geometry={geometry}
-        material={materials[activeLookRef.current]}
-        onPointerOver={handlePointerOver}
-        onPointerMove={handlePointerMove}
-        onPointerOut={handlePointerOut}
-      />
+    <group ref={groupRef} position={[0, BASE_Y, 0.2]}>
+      {geometries.map((geometry, idx) => (
+        <mesh
+          key={idx}
+          ref={(node) => {
+            meshRefs.current[idx] = node;
+          }}
+          geometry={geometry}
+          material={materials[activeLookRef.current]}
+          onPointerOver={updateTouchFromEvent}
+          onPointerMove={updateTouchFromEvent}
+          onPointerOut={handlePointerOut}
+        />
+      ))}
     </group>
   );
 }
 
 function ProceduralHead({ prefersReducedMotion, isCoarsePointer }: HeroHead3DProps) {
-  const geometry = useMemo(() => createProceduralHeadGeometry(), []);
+  const geometries = useMemo(() => [createProceduralHeadGeometry()], []);
 
   useEffect(() => {
     return () => {
-      geometry.dispose();
+      for (let i = 0; i < geometries.length; i++) {
+        geometries[i].dispose();
+      }
     };
-  }, [geometry]);
+  }, [geometries]);
 
   return (
-    <InteractiveHeadMesh
-      geometry={geometry}
+    <InteractiveHeadMeshes
+      geometries={geometries}
       prefersReducedMotion={prefersReducedMotion}
       isCoarsePointer={isCoarsePointer}
     />
@@ -324,25 +348,22 @@ function ProceduralHead({ prefersReducedMotion, isCoarsePointer }: HeroHead3DPro
 function GlbHead({ prefersReducedMotion, isCoarsePointer }: HeroHead3DProps) {
   const gltf = useGLTF(GLB_PATH, true);
 
-  const geometry = useMemo(() => {
-    let found: THREE.BufferGeometry | null = null;
-    gltf.scene.traverse((child) => {
-      if (!found && child instanceof THREE.Mesh && child.geometry instanceof THREE.BufferGeometry) {
-        found = child.geometry;
-      }
-    });
-    return found ? normalizeGeometryToBust(found) : createProceduralHeadGeometry();
+  const geometries = useMemo(() => {
+    const normalized = extractNormalizedGeometries(gltf.scene);
+    return normalized.length > 0 ? normalized : [createProceduralHeadGeometry()];
   }, [gltf]);
 
   useEffect(() => {
     return () => {
-      geometry.dispose();
+      for (let i = 0; i < geometries.length; i++) {
+        geometries[i].dispose();
+      }
     };
-  }, [geometry]);
+  }, [geometries]);
 
   return (
-    <InteractiveHeadMesh
-      geometry={geometry}
+    <InteractiveHeadMeshes
+      geometries={geometries}
       prefersReducedMotion={prefersReducedMotion}
       isCoarsePointer={isCoarsePointer}
     />
@@ -400,6 +421,7 @@ export function HeroHead3D({ prefersReducedMotion, isCoarsePointer }: HeroHead3D
     );
   }
 
+  // Disable procedural fallback while head.glb loads cleanly; only trigger on error
   return (
     <ModelErrorBoundary
       fallback={
@@ -409,14 +431,7 @@ export function HeroHead3D({ prefersReducedMotion, isCoarsePointer }: HeroHead3D
         />
       }
     >
-      <Suspense
-        fallback={
-          <ProceduralHead
-            prefersReducedMotion={prefersReducedMotion}
-            isCoarsePointer={isCoarsePointer}
-          />
-        }
-      >
+      <Suspense fallback={null}>
         <GlbHead
           prefersReducedMotion={prefersReducedMotion}
           isCoarsePointer={isCoarsePointer}

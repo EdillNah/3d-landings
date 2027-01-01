@@ -110,11 +110,11 @@ export function SceneCanvas() {
               prefersReducedMotion={capability.prefersReducedMotion}
             />
 
-            {/* Lightweight studio lighting rig without heavy shadow maps */}
-            <ambientLight intensity={0.42} />
-            <directionalLight position={[4, 5, 4.5]} intensity={1.8} color="#fffdf9" />
-            <directionalLight position={[-4.5, 2.5, 2]} intensity={0.95} color="#dfe7f6" />
-            <directionalLight position={[0, 1.5, -4]} intensity={1.15} color="#f5f4f0" />
+            {/* Crisp studio key, fill & rim lighting to sculpt classical hair, brow, and nose contours */}
+            <ambientLight intensity={0.34} />
+            <directionalLight position={[4.2, 5.2, 4.2]} intensity={2.15} color="#fffcf7" />
+            <directionalLight position={[-4.5, 2.2, 1.8]} intensity={0.85} color="#d8e3f8" />
+            <directionalLight position={[0.4, 2.6, -4.5]} intensity={1.75} color="#ffffff" />
 
             {/* Full 360-degree bright studio dome + negative fill strips for luminous Chrome/Mercury */}
             <Environment resolution={256} frames={1}>
