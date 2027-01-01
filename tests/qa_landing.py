@@ -169,6 +169,16 @@ def run_qa() -> int:
         assert reset_bg.upper() == "#F5F4F0", f"Reset expected #F5F4F0, got {reset_bg}"
         assert chrome_btn.get_attribute("aria-pressed") == "true", "Reset should restore Chrome"
 
+        # Capture Matte Noir classical bust detail check before closing
+        matte_btn = sidebar.get_by_role("button", name="Matte Noir")
+        matte_btn.click()
+        page.wait_for_timeout(600)
+        page.screenshot(path=str(OUT_DIR / "desktop-matte-noir.png"))
+
+        # Restore Chrome default cleanly
+        chrome_btn.click()
+        page.wait_for_timeout(300)
+
         # Close sidebar with Escape key and verify focus returns to trigger
         page.keyboard.press("Escape")
         page.wait_for_timeout(500)
