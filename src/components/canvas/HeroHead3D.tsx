@@ -96,6 +96,9 @@ function createHeadMaterials(
     },
     vertexShader: halftoneVertexShader,
     fragmentShader: halftoneFragmentShader,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
     toneMapped: false,
   });
 

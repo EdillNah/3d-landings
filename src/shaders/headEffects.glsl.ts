@@ -377,25 +377,25 @@ export const halftoneFragmentShader = /* glsl */ `
     float paleSpeck = step(0.86 - midtoneBand * 0.14 - touchMask * 0.12, hash12(floor(warpedScreen * 0.95) + vec2(5.1, 83.4))) * darkZone;
     float paleDust = stochasticStipple(warpedScreen * 0.52 + vec2(14.0, 91.0), darkZone * (0.22 + microCloud * 0.28 + touchMask * 0.25), 0.32);
 
-    // Combine smoky charcoal undertone with crisp scattered stipple layers
-    float softTone = smoothstep(0.22, 0.92, inkDensity) * 0.72;
-    float stippleMix = max(fineScatter * 0.78, max(macroDots * 0.95, dustDots * 0.68));
-    float coverage = clamp(mix(stippleMix, max(softTone, stippleMix), 0.52), 0.0, 1.0);
+    // Pure stipple halftone alpha — no solid opaque bust fill behind the dots
+    // Combine fine micro-grain + varied jittered dots so tones alone sculpt the head
+    float softMist = smoothstep(0.28, 0.94, inkDensity) * 0.22;
+    float stippleMix = max(fineScatter * 0.92, max(macroDots * 1.0, dustDots * 0.78));
+    float coverage = clamp(max(stippleMix, softMist), 0.0, 1.0);
 
-    // Fuzzy dispersed silhouette contour instead of a rigid solid rim line
-    float edgeMask = smoothstep(0.54, 0.94, fresnel);
-    float edgeDisperse = edgeMask * (0.35 + 0.65 * smoothstep(fineThreshold - 0.15, fineThreshold + 0.15, 0.42 + macroCloud * 0.45));
-    coverage = clamp(max(coverage, edgeDisperse * 0.82) - max(paleSpeck * 0.42, paleDust * 0.34), 0.0, 1.0);
+    // Dispersed stipple silhouette contour keeps the sculpture shape readable on all sides
+    float edgeMask = smoothstep(0.52, 0.94, fresnel);
+    float edgeDisperse = edgeMask * (0.38 + 0.62 * smoothstep(fineThreshold - 0.14, fineThreshold + 0.14, 0.56 + macroCloud * 0.38));
+    coverage = clamp(max(coverage, edgeDisperse * 0.92) - max(paleSpeck * 0.58, paleDust * 0.45), 0.0, 1.0);
 
-    // Paper-warm highlight & deep ink/accent palette blend
-    vec3 paperColor = mix(uBgColor, uInkColor, 0.03 + (1.0 - macroCloud) * 0.045);
-    vec3 shadowInk = mix(uInkColor, uAccentColor, 0.22 + touchMask * 0.36);
-    vec3 finalColor = mix(paperColor, shadowInk, coverage);
+    // Subtle lift-out fade at hover epicenter so particles visibly tear free into thin air
+    float hoverPeel = mix(1.0, 0.24 + scatterBreak * 0.76, clamp(touchActive * 0.85, 0.0, 1.0));
+    float finalAlpha = clamp(coverage * hoverPeel, 0.0, 1.0);
 
-    // Subtle crisp pale rim dust along brightest grazing contour
-    finalColor = mix(finalColor, paperColor, smoothstep(0.84, 1.0, rim) * fineHash * 0.26);
+    vec3 shadowInk = mix(uInkColor, uAccentColor, 0.22 + touchMask * 0.38);
 
-    gl_FragColor = vec4(finalColor, 1.0);
+    // Transparent background lets the typography & fluid backdrop shine through the dots
+    gl_FragColor = vec4(shadowInk, finalAlpha);
     #include <colorspace_fragment>
   }
 `;
@@ -468,9 +468,10 @@ export const halftoneParticlesVertexShader = /* glsl */ `
     vTrail = uTrailLag;
 
     // Trail echo stays subtle and fades gently into background distance
-    float trailFade = mix(1.0, 0.52 * (0.4 + 0.6 * vScatter), uTrailLag);
+    float trailFade = mix(1.0, 0.55 * (0.35 + 0.65 * vScatter), uTrailLag);
     float distTaper = 1.0 - smoothstep(0.65, 1.65, length(displaced - position));
-    vAlpha = uActiveOpacity * trailFade * distTaper * (0.16 + 0.24 * aSeed + 0.64 * vScatter);
+    // Richer resting opacity so floating dots clearly sculpt the bust shape even without solid fill
+    vAlpha = uActiveOpacity * trailFade * distTaper * (0.28 + 0.30 * aSeed + 0.62 * vScatter);
 
     vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
     float trailShrink = mix(1.0, 0.72, uTrailLag);
