@@ -74,7 +74,7 @@ export const LOOK_PRESETS: readonly LookPresetDefinition[] = [
     label: 'Halftone Dither',
     shortLabel: 'Halftone',
     hoverEffect: 'Particle Scatter',
-    description: 'Titik cetak grafis 45° dengan partikel GPU yang pecah melayang saat hover.',
+    description: 'Halftone stokastik berbutir yang mencar organik dengan partikel debu GPU saat hover.',
   },
   {
     id: 'matte-noir',

@@ -233,7 +233,7 @@ function InteractiveHeadMeshes({
   const materials = useMemo(() => createHeadMaterials(uniforms), [uniforms]);
 
   const particleGeometry = useMemo(
-    () => buildScatterParticlesGeometry(geometries, isCoarsePointer ? 2400 : 5200),
+    () => buildScatterParticlesGeometry(geometries, isCoarsePointer ? 3400 : 8500),
     [geometries, isCoarsePointer]
   );
 
