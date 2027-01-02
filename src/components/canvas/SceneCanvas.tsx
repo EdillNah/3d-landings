@@ -5,7 +5,6 @@ import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import { useDeviceCapability } from '../../hooks/useDeviceCapability';
 import { HeroHead3D } from './HeroHead3D';
-import { LiquidBackground } from './LiquidBackground';
 
 interface CanvasBoundaryProps {
   children: ReactNode;
@@ -30,7 +29,7 @@ class CanvasErrorBoundary extends Component<CanvasBoundaryProps, CanvasBoundaryS
     if (this.state.hasError) {
       return (
         <div
-          className="fixed inset-0 z-0 flex items-center justify-center bg-canvas text-ink"
+          className="fixed inset-0 z-20 flex items-center justify-center bg-canvas text-ink"
           role="status"
           aria-live="polite"
         >
@@ -44,12 +43,20 @@ class CanvasErrorBoundary extends Component<CanvasBoundaryProps, CanvasBoundaryS
   }
 }
 
+/**
+ * Single transparent WebGL2 Canvas mounted at z-20 in the depth sandwich:
+ *   z-0  : FluidBackdrop2D (lightweight 2D canvas ink)
+ *   z-10 : Giant Editorial Hero Headline (behind sculpture)
+ *   z-20 : Transparent SceneCanvas (hero sculpture + halftone scatter particles)
+ *   z-30 : Navbar, BottomPills, Reticle & z-50 SettingsSidebar
+ */
 export function SceneCanvas() {
   const capability = useDeviceCapability();
   const [contextLost, setContextLost] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
 
   const handleCreated = useCallback((state: { gl: THREE.WebGLRenderer }) => {
+    state.gl.setClearColor(0x000000, 0);
     const domElement = state.gl.domElement;
 
     const onLost = (event: Event): void => {
@@ -79,24 +86,24 @@ export function SceneCanvas() {
 
   return (
     <CanvasErrorBoundary>
-      <div className="fixed inset-0 z-0 h-svh w-full overflow-hidden">
+      <div className="fixed inset-0 z-20 h-svh w-full overflow-hidden">
         {contextLost ? (
           <div
-            className="flex h-full w-full items-center justify-center bg-canvas text-ink"
+            className="flex h-full w-full items-center justify-center bg-canvas/85 text-ink backdrop-blur-sm"
             role="status"
             aria-live="polite"
           >
-            <p className="font-sans text-sm opacity-70">
+            <p className="font-sans text-sm opacity-75">
               WebGL context paused. Restoring graphics session…
             </p>
           </div>
         ) : (
           <Canvas
             dpr={[1, capability.maxDpr]}
-            camera={{ position: [0, 0.25, 4.9], fov: 35, near: 0.1, far: 30 }}
+            camera={{ position: [0, 0.08, 4.65], fov: 36, near: 0.1, far: 30 }}
             gl={{
               antialias: true,
-              alpha: false,
+              alpha: true,
               powerPreference: 'high-performance',
               toneMapping: THREE.ACESFilmicToneMapping,
               toneMappingExposure: 1.08,
@@ -105,11 +112,6 @@ export function SceneCanvas() {
             eventSource={typeof document !== 'undefined' ? document.body : undefined}
             eventPrefix="client"
           >
-            <LiquidBackground
-              shaderQuality={capability.shaderQuality}
-              prefersReducedMotion={capability.prefersReducedMotion}
-            />
-
             {/* Crisp studio key, fill & rim lighting to sculpt classical hair, brow, and nose contours */}
             <ambientLight intensity={0.34} />
             <directionalLight position={[4.2, 5.2, 4.2]} intensity={2.15} color="#fffcf7" />
@@ -119,7 +121,6 @@ export function SceneCanvas() {
             {/* Full 360-degree bright studio dome + negative fill strips for luminous Chrome/Mercury */}
             <Environment resolution={256} frames={1}>
               <color attach="background" args={['#d8dae0']} />
-              {/* Large overhead gallery skylight */}
               <Lightformer
                 form="rect"
                 intensity={2.4}
@@ -128,7 +129,6 @@ export function SceneCanvas() {
                 scale={[20, 20, 1]}
                 color="#ffffff"
               />
-              {/* Bright soft frontal wrap */}
               <Lightformer
                 form="rect"
                 intensity={1.55}
@@ -137,7 +137,6 @@ export function SceneCanvas() {
                 scale={[18, 11, 1]}
                 color="#f7f6f2"
               />
-              {/* High-contrast studio key strip (right) */}
               <Lightformer
                 form="rect"
                 intensity={3.6}
@@ -146,7 +145,6 @@ export function SceneCanvas() {
                 scale={[3.2, 12, 1]}
                 color="#ffffff"
               />
-              {/* Cool fill strip (left) */}
               <Lightformer
                 form="rect"
                 intensity={2.4}
@@ -155,7 +153,6 @@ export function SceneCanvas() {
                 scale={[4.5, 11, 1]}
                 color="#e4ebf8"
               />
-              {/* Sculptural negative-fill strips kept subtle for luminous liquid silver */}
               <Lightformer
                 form="rect"
                 intensity={0.22}
@@ -172,7 +169,6 @@ export function SceneCanvas() {
                 scale={[1.1, 7.5, 1]}
                 color="#2d3038"
               />
-              {/* Soft back rim & bright neutral floor bounce */}
               <Lightformer
                 form="rect"
                 intensity={2.2}

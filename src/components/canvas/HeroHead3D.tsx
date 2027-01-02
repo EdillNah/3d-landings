@@ -1,28 +1,34 @@
 import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   createHeadEffectUniforms,
   halftoneFragmentShader,
+  halftoneParticlesFragmentShader,
+  halftoneParticlesVertexShader,
   halftoneVertexShader,
+  LOOK_MODE_INDEX,
   patchMaterialWithHeadEffects,
 } from '../../shaders/headEffects.glsl';
-import { DEFAULT_COLORS, useSceneStore } from '../../store/useSceneStore';
+import { DEFAULT_COLORS, touchTelemetry, useSceneStore } from '../../store/useSceneStore';
 import type { LookPreset } from '../../store/useSceneStore';
 import { createProceduralHeadGeometry } from './proceduralHead';
 
 const GLB_PATH = '/models/head.glb';
 const DRACO_DECODER_PATH = '/draco/';
-const TARGET_BUST_HEIGHT = 1.66;
-const BASE_Y = -0.5;
+// Heroic full-scale centerpiece (~75-80% viewport height) cutting cleanly across giant z-10 headline
+const TARGET_BUST_HEIGHT = 2.18;
+const BASE_Y = -0.26;
+const STUDIO_Y = -0.24;
+const STUDIO_SCALE = 0.88;
+
 const LIQUID_BASE_TINT = new THREE.Color('#c8cbd2');
 const MERCURY_BASE_TINT = new THREE.Color('#747782');
 const MATTE_SHEEN_BASE = new THREE.Color('#7b7d86');
 
-// Serve Draco WASM decoder from public/draco/ (zero CDN dependency, zero CORS)
 useGLTF.setDecoderPath(DRACO_DECODER_PATH);
 if (__HAS_HEAD_GLB__) {
   useGLTF.preload(GLB_PATH, true);
@@ -47,22 +53,22 @@ function createHeadMaterials(
   const chrome = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#f4f4f6'),
     metalness: 1.0,
-    roughness: 0.06,
-    envMapIntensity: 1.65,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.05,
+    roughness: 0.055,
+    envMapIntensity: 1.7,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.04,
   });
-  patchMaterialWithHeadEffects(chrome, uniforms, 'head-pbr-chrome-v2');
+  patchMaterialWithHeadEffects(chrome, uniforms, 'arca-pbr-chrome-v3');
 
   const mercury = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#666a75'),
     metalness: 1.0,
-    roughness: 0.14,
+    roughness: 0.13,
     envMapIntensity: 1.95,
-    clearcoat: 0.9,
+    clearcoat: 0.92,
     clearcoatRoughness: 0.04,
   });
-  patchMaterialWithHeadEffects(mercury, uniforms, 'head-pbr-mercury-v2');
+  patchMaterialWithHeadEffects(mercury, uniforms, 'arca-pbr-mercury-v3');
 
   const liquidMetal = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#c9ccd4'),
@@ -72,13 +78,15 @@ function createHeadMaterials(
     clearcoat: 0.95,
     clearcoatRoughness: 0.04,
   });
-  patchMaterialWithHeadEffects(liquidMetal, uniforms, 'head-pbr-liquid-v2');
+  patchMaterialWithHeadEffects(liquidMetal, uniforms, 'arca-pbr-liquid-v3');
 
   const halftoneDither = new THREE.ShaderMaterial({
     uniforms: {
       uTime: uniforms.uTime,
+      uLookMode: uniforms.uLookMode,
       uLiquidAmount: uniforms.uLiquidAmount,
       uTouchPoint: uniforms.uTouchPoint,
+      uTouchVelocity: uniforms.uTouchVelocity,
       uTouchStrength: uniforms.uTouchStrength,
       uTouchRadius: uniforms.uTouchRadius,
       uTouchIntensity: uniforms.uTouchIntensity,
@@ -92,15 +100,15 @@ function createHeadMaterials(
   });
 
   const matteNoir = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#1a1a1f'),
-    metalness: 0.1,
-    roughness: 0.78,
-    envMapIntensity: 0.55,
-    sheen: 0.58,
-    sheenRoughness: 0.55,
+    color: new THREE.Color('#18181d'),
+    metalness: 0.08,
+    roughness: 0.82,
+    envMapIntensity: 0.46,
+    sheen: 0.55,
+    sheenRoughness: 0.58,
     sheenColor: new THREE.Color('#7b7d86'),
   });
-  patchMaterialWithHeadEffects(matteNoir, uniforms, 'head-pbr-matte-v2');
+  patchMaterialWithHeadEffects(matteNoir, uniforms, 'arca-pbr-matte-v3', true);
 
   return {
     chrome,
@@ -155,6 +163,56 @@ function extractNormalizedGeometries(root: THREE.Object3D): THREE.BufferGeometry
   return collected;
 }
 
+/**
+ * Uniformly subsamples sculpture vertices into a single lightweight BufferGeometry
+ * for the GPU halftone scatter particle layer (1 draw call, 60 FPS).
+ */
+function buildScatterParticlesGeometry(
+  geometries: THREE.BufferGeometry[],
+  maxParticles: number
+): THREE.BufferGeometry {
+  let totalVerts = 0;
+  for (let i = 0; i < geometries.length; i++) {
+    const pos = geometries[i].getAttribute('position');
+    if (pos) totalVerts += pos.count;
+  }
+
+  const stride = Math.max(1, Math.floor(totalVerts / maxParticles));
+  const outPos: number[] = [];
+  const outNorm: number[] = [];
+  const outSeed: number[] = [];
+
+  let cursor = 0;
+  for (let g = 0; g < geometries.length; g++) {
+    const geom = geometries[g];
+    const pos = geom.getAttribute('position');
+    const norm = geom.getAttribute('normal');
+    if (!pos) continue;
+
+    for (let i = 0; i < pos.count; i++) {
+      if (cursor % stride === 0) {
+        outPos.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+        if (norm) {
+          outNorm.push(norm.getX(i), norm.getY(i), norm.getZ(i));
+        } else {
+          outNorm.push(0, 0, 1);
+        }
+        // Deterministic pseudo-random seed in [0, 1)
+        const s = Math.sin(cursor * 12.9898 + 78.233) * 43758.5453;
+        outSeed.push(s - Math.floor(s));
+      }
+      cursor += 1;
+    }
+  }
+
+  const particleGeometry = new THREE.BufferGeometry();
+  particleGeometry.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  particleGeometry.setAttribute('aNormal', new THREE.Float32BufferAttribute(outNorm, 3));
+  particleGeometry.setAttribute('aSeed', new THREE.Float32BufferAttribute(outSeed, 1));
+  particleGeometry.computeBoundingSphere();
+  return particleGeometry;
+}
+
 interface HeadMeshProps {
   geometries: THREE.BufferGeometry[];
   prefersReducedMotion: boolean;
@@ -166,6 +224,7 @@ function InteractiveHeadMeshes({
   prefersReducedMotion,
   isCoarsePointer,
 }: HeadMeshProps) {
+  const { gl, size, camera } = useThree();
   const groupRef = useRef<THREE.Group>(null);
   const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
   const activeLookRef = useRef<LookPreset>(useSceneStore.getState().look);
@@ -173,9 +232,42 @@ function InteractiveHeadMeshes({
   const uniforms = useMemo(() => createHeadEffectUniforms(), []);
   const materials = useMemo(() => createHeadMaterials(uniforms), [uniforms]);
 
+  const particleGeometry = useMemo(
+    () => buildScatterParticlesGeometry(geometries, isCoarsePointer ? 2400 : 5200),
+    [geometries, isCoarsePointer]
+  );
+
+  const particleMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: uniforms.uTime,
+          uPixelRatio: { value: gl.getPixelRatio() },
+          uActiveOpacity: { value: 0 },
+          uTouchPoint: uniforms.uTouchPoint,
+          uTouchStrength: uniforms.uTouchStrength,
+          uTouchRadius: uniforms.uTouchRadius,
+          uTouchIntensity: uniforms.uTouchIntensity,
+          uInkColor: uniforms.uInkColor,
+          uAccentColor: uniforms.uAccentColor,
+        },
+        vertexShader: halftoneParticlesVertexShader,
+        fragmentShader: halftoneParticlesFragmentShader,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [gl, uniforms]
+  );
+
   const hoveredRef = useRef(false);
   const touchTargetRef = useRef(new THREE.Vector3(0, 0.2, 0.55));
+  const prevTouchRef = useRef(new THREE.Vector3(0, 0.2, 0.55));
+  const rawVelocityScratch = useMemo(() => new THREE.Vector3(), []);
   const localHitScratch = useMemo(() => new THREE.Vector3(), []);
+  const screenHitScratch = useMemo(() => new THREE.Vector2(), []);
+  const worldProjScratch = useMemo(() => new THREE.Vector3(), []);
+
   const targetBg = useMemo(() => new THREE.Color(DEFAULT_COLORS.background), []);
   const targetInk = useMemo(() => new THREE.Color(DEFAULT_COLORS.ink), []);
   const targetAccent = useMemo(() => new THREE.Color(DEFAULT_COLORS.effectAccent), []);
@@ -186,12 +278,16 @@ function InteractiveHeadMeshes({
   const turnAngleRef = useRef(0);
   const lookYawRef = useRef(0);
   const lookPitchRef = useRef(0);
+  const studioScaleRef = useRef(1);
 
   useEffect(() => {
     return () => {
       disposeMaterials(materials);
+      particleGeometry.dispose();
+      particleMaterial.dispose();
+      touchTelemetry.active = false;
     };
-  }, [materials]);
+  }, [materials, particleGeometry, particleMaterial]);
 
   const updateTouchFromEvent = (event: ThreeEvent<PointerEvent>): void => {
     event.stopPropagation();
@@ -201,11 +297,13 @@ function InteractiveHeadMeshes({
       localHitScratch.copy(event.point);
       group.worldToLocal(localHitScratch);
       touchTargetRef.current.copy(localHitScratch);
+      screenHitScratch.set(event.nativeEvent.clientX, event.nativeEvent.clientY);
     }
   };
 
   const handlePointerOut = (): void => {
     hoveredRef.current = false;
+    touchTelemetry.active = false;
   };
 
   useFrame((state, rawDelta) => {
@@ -218,18 +316,27 @@ function InteractiveHeadMeshes({
 
     elapsedRef.current += delta * (prefersReducedMotion ? 0.15 : Math.max(0.25, speed));
     uniforms.uTime.value = elapsedRef.current;
+    particleMaterial.uniforms.uPixelRatio.value = gl.getPixelRatio();
 
-    // Swap material across every mesh directly without React re-renders
+    // Update active material & shader mode index without React re-renders
     if (activeLookRef.current !== store.look) {
       activeLookRef.current = store.look;
       const nextMaterial = materials[store.look];
       for (let i = 0; i < meshRefs.current.length; i++) {
         const mesh = meshRefs.current[i];
-        if (mesh) {
-          mesh.material = nextMaterial;
-        }
+        if (mesh) mesh.material = nextMaterial;
       }
     }
+    uniforms.uLookMode.value = LOOK_MODE_INDEX[store.look] ?? 0;
+
+    // Fade GPU scatter particles smoothly in only for halftone-dither
+    const desiredParticleOpacity = store.look === 'halftone-dither' ? 1 : 0;
+    particleMaterial.uniforms.uActiveOpacity.value = THREE.MathUtils.damp(
+      particleMaterial.uniforms.uActiveOpacity.value,
+      desiredParticleOpacity,
+      7.0,
+      delta
+    );
 
     const desiredLiquid = store.look === 'liquid-metal' ? 1.0 : 0.0;
     uniforms.uLiquidAmount.value = THREE.MathUtils.damp(
@@ -257,12 +364,12 @@ function InteractiveHeadMeshes({
     tintScratch.copy(targetAccent).lerp(MATTE_SHEEN_BASE, 0.45);
     materials['matte-noir'].sheenColor.lerp(tintScratch, colorLerp);
 
-    // Update tactile cursor ripple uniforms in local sculpture space
+    // Tactile touch point + viscous drag velocity (for mercury)
     const touchActive = store.touch.enabled && hoveredRef.current;
     uniforms.uTouchStrength.value = THREE.MathUtils.damp(
       uniforms.uTouchStrength.value,
       touchActive ? 1.0 : 0.0,
-      touchActive ? 9.0 : 4.2,
+      touchActive ? 9.5 : 4.0,
       delta
     );
     uniforms.uTouchIntensity.value = THREE.MathUtils.damp(
@@ -277,16 +384,53 @@ function InteractiveHeadMeshes({
       8.0,
       delta
     );
+
+    prevTouchRef.current.copy(uniforms.uTouchPoint.value);
     uniforms.uTouchPoint.value.lerp(touchTargetRef.current, 1 - Math.exp(-delta * 14.0));
+    rawVelocityScratch
+      .copy(uniforms.uTouchPoint.value)
+      .sub(prevTouchRef.current)
+      .divideScalar(Math.max(delta, 0.008))
+      .multiplyScalar(0.18);
+    uniforms.uTouchVelocity.value.lerp(rawVelocityScratch, 1 - Math.exp(-delta * 8.0));
+
+    // Feed non-reactive tracking reticle telemetry when hovering in halftone-dither mode
+    if (touchActive && store.look === 'halftone-dither') {
+      worldProjScratch.copy(uniforms.uTouchPoint.value);
+      group.localToWorld(worldProjScratch);
+      worldProjScratch.project(camera);
+      touchTelemetry.active = true;
+      touchTelemetry.screenX = (worldProjScratch.x * 0.5 + 0.5) * size.width;
+      touchTelemetry.screenY = (-worldProjScratch.y * 0.5 + 0.5) * size.height;
+      touchTelemetry.localX = uniforms.uTouchPoint.value.x;
+      touchTelemetry.localY = uniforms.uTouchPoint.value.y;
+      touchTelemetry.localZ = uniforms.uTouchPoint.value.z;
+    } else {
+      touchTelemetry.active = false;
+    }
+
+    // Studio Mode framing: smoothly balance sculpture between left text column & right sidebar
+    const isDesktopStudio = store.sidebarOpen && size.width >= 768;
+    const isNarrowMobile = size.width < 640;
+    const targetX = isDesktopStudio ? 0.04 : 0;
+    const targetBaseY = isDesktopStudio ? STUDIO_Y : isNarrowMobile ? -0.3 : BASE_Y;
+    const targetStudioScale = isDesktopStudio ? STUDIO_SCALE : isNarrowMobile ? 0.8 : 1;
+
+    studioScaleRef.current = THREE.MathUtils.damp(
+      studioScaleRef.current,
+      targetStudioScale,
+      prefersReducedMotion ? 30 : 4.5,
+      delta
+    );
 
     // Independent motion toggles driven strictly through refs
     if (store.motion.turn && !prefersReducedMotion) {
-      turnAngleRef.current += delta * 0.34 * speed;
+      turnAngleRef.current += delta * 0.32 * speed;
     }
 
     const followEnabled = store.motion.followPointer && !isCoarsePointer && !prefersReducedMotion;
-    const targetYaw = followEnabled ? state.pointer.x * 0.36 : 0;
-    const targetPitch = followEnabled ? -state.pointer.y * 0.18 : 0;
+    const targetYaw = followEnabled ? state.pointer.x * 0.34 : 0;
+    const targetPitch = followEnabled ? -state.pointer.y * 0.16 : 0;
     lookYawRef.current = THREE.MathUtils.damp(lookYawRef.current, targetYaw, 4.2, delta);
     lookPitchRef.current = THREE.MathUtils.damp(lookPitchRef.current, targetPitch, 4.2, delta);
 
@@ -300,10 +444,23 @@ function InteractiveHeadMeshes({
         ? 1 + Math.sin(elapsedRef.current * 2.05) * 0.025
         : 1;
 
-    group.position.y = THREE.MathUtils.damp(group.position.y, BASE_Y + floatOffset, 5.0, delta);
+    group.position.x = THREE.MathUtils.damp(
+      group.position.x,
+      targetX,
+      prefersReducedMotion ? 30 : 4.5,
+      delta
+    );
+    group.position.y = THREE.MathUtils.damp(
+      group.position.y,
+      targetBaseY + floatOffset,
+      prefersReducedMotion ? 30 : 4.5,
+      delta
+    );
     group.rotation.y = turnAngleRef.current + lookYawRef.current;
     group.rotation.x = lookPitchRef.current;
-    group.scale.setScalar(THREE.MathUtils.damp(group.scale.x, pulseScale, 6.0, delta));
+    group.scale.setScalar(
+      THREE.MathUtils.damp(group.scale.x, studioScaleRef.current * pulseScale, 6.0, delta)
+    );
   });
 
   return (
@@ -321,6 +478,13 @@ function InteractiveHeadMeshes({
           onPointerOut={handlePointerOut}
         />
       ))}
+
+      {/* GPU halftone scatter particle layer — fades in exclusively in halftone-dither mode */}
+      <points
+        geometry={particleGeometry}
+        material={particleMaterial}
+        frustumCulled={false}
+      />
     </group>
   );
 }
@@ -421,7 +585,6 @@ export function HeroHead3D({ prefersReducedMotion, isCoarsePointer }: HeroHead3D
     );
   }
 
-  // Disable procedural fallback while head.glb loads cleanly; only trigger on error
   return (
     <ModelErrorBoundary
       fallback={

@@ -43,14 +43,46 @@ export interface LookPresetDefinition {
   id: LookPreset;
   label: string;
   shortLabel: string;
+  hoverEffect: string;
+  description: string;
 }
 
 export const LOOK_PRESETS: readonly LookPresetDefinition[] = [
-  { id: 'chrome', label: 'Chrome', shortLabel: 'Chrome' },
-  { id: 'mercury', label: 'Mercury', shortLabel: 'Mercury' },
-  { id: 'liquid-metal', label: 'Liquid Metal', shortLabel: 'Liquid' },
-  { id: 'halftone-dither', label: 'Halftone Dither', shortLabel: 'Dither' },
-  { id: 'matte-noir', label: 'Matte Noir', shortLabel: 'Noir' },
+  {
+    id: 'chrome',
+    label: 'Chrome',
+    shortLabel: 'Chrome',
+    hoverEffect: 'Mirror Ripple',
+    description: 'Pantulan cermin tinggi dengan riak spekular tajam di sekitar kursor.',
+  },
+  {
+    id: 'mercury',
+    label: 'Mercury',
+    shortLabel: 'Mercury',
+    hoverEffect: 'Viscous Pull',
+    description: 'Air raksa kental yang tertarik elastis mengikuti arah gerak tangan.',
+  },
+  {
+    id: 'liquid-metal',
+    label: 'Liquid Metal',
+    shortLabel: 'Liquid',
+    hoverEffect: 'Fluid Turmoil',
+    description: 'Permukaan logam cair yang berombak organik dan bergejolak saat disentuh.',
+  },
+  {
+    id: 'halftone-dither',
+    label: 'Halftone Dither',
+    shortLabel: 'Halftone',
+    hoverEffect: 'Particle Scatter',
+    description: 'Titik cetak grafis 45° dengan partikel GPU yang pecah melayang saat hover.',
+  },
+  {
+    id: 'matte-noir',
+    label: 'Matte Noir',
+    shortLabel: 'Matte',
+    hoverEffect: 'Rim Spotlight',
+    description: 'Pahatan batu gelap kokoh dengan sorotan rim light tajam mengikuti kursor.',
+  },
 ] as const;
 
 export const DEFAULT_COLORS: Readonly<SceneColors> = {
@@ -153,7 +185,6 @@ export const useSceneStore = create<SceneState>((set) => ({
       colors: {
         ...state.colors,
         [key]: value,
-        // Keep UI copy & controls legible when user picks a custom light/dark canvas color
         ...(key === 'background' ? { ink: getContrastingInk(value) } : {}),
       },
     })),
@@ -211,3 +242,16 @@ export const useSceneStore = create<SceneState>((set) => ({
       touch: { ...DEFAULT_TOUCH },
     }),
 }));
+
+/**
+ * Shared non-reactive mutable telemetry written by HeroHead3D useFrame and read by
+ * the lightweight Halftone tracking reticle DOM node (zero React re-renders per frame).
+ */
+export const touchTelemetry = {
+  active: false,
+  screenX: 0,
+  screenY: 0,
+  localX: 0,
+  localY: 0,
+  localZ: 0,
+};

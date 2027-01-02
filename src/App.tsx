@@ -4,6 +4,9 @@ import { useGSAP } from '@gsap/react';
 import { SceneCanvas } from './components/canvas/SceneCanvas';
 import { BottomPills } from './components/ui/BottomPills';
 import { EditorialOverlay } from './components/ui/EditorialOverlay';
+import { FluidBackdrop2D } from './components/ui/FluidBackdrop2D';
+import { HalftoneReticle } from './components/ui/HalftoneReticle';
+import { HeroTitleLayer } from './components/ui/HeroTitleLayer';
 import { SettingsSidebar } from './components/ui/SettingsSidebar';
 import { hexToRgbTriplet } from './lib/color';
 import { useSceneStore } from './store/useSceneStore';
@@ -39,13 +42,12 @@ export default function App() {
           const reduceMotion = Boolean(context.conditions?.reduceMotion);
           if (reduceMotion) {
             gsap.set(
-              ['[data-gsap="nav"]', '[data-gsap="hero"]', '[data-gsap="corner"]', '[data-gsap="pills"]'],
+              ['[data-gsap="nav"]', '[data-gsap="corner"]', '[data-gsap="pills"]'],
               { autoAlpha: 1, y: 0 }
             );
             return;
           }
 
-          // transitions-polish cadence: compact distances (8-12px) & quick smooth-out settles
           const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
           tl.from('[data-gsap="nav"]', {
             y: -8,
@@ -54,16 +56,6 @@ export default function App() {
             clearProps: 'transform',
           })
             .from(
-              '[data-gsap="hero"]',
-              {
-                y: 12,
-                autoAlpha: 0,
-                duration: 0.5,
-                clearProps: 'transform',
-              },
-              '-=0.32'
-            )
-            .from(
               '[data-gsap="pills"]',
               {
                 y: 12,
@@ -71,7 +63,7 @@ export default function App() {
                 duration: 0.4,
                 clearProps: 'transform',
               },
-              '-=0.38'
+              '-=0.28'
             )
             .from(
               '[data-gsap="corner"]',
@@ -81,7 +73,7 @@ export default function App() {
                 duration: 0.35,
                 clearProps: 'transform',
               },
-              '-=0.3'
+              '-=0.28'
             );
         },
         rootRef
@@ -96,9 +88,17 @@ export default function App() {
 
   return (
     <div ref={rootRef} className="relative h-svh w-full overflow-hidden bg-canvas text-ink">
+      {/* z-0: Featherweight 2D fluid ink backdrop */}
+      <FluidBackdrop2D />
+      {/* z-10: Giant editorial headline physically behind the sculpture */}
+      <HeroTitleLayer />
+      {/* z-20: Single transparent WebGL2 canvas (classical bust + GPU scatter particles) */}
       <SceneCanvas />
+      {/* z-30: Navbar, metadata, floating pills & halftone tracking reticle */}
       <EditorialOverlay />
+      <HalftoneReticle />
       <BottomPills />
+      {/* z-50: Collapsible right-side inspector drawer */}
       <SettingsSidebar />
     </div>
   );

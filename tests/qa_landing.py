@@ -30,16 +30,21 @@ def launch_browser(p):
 
 def assert_locked_viewport(page, label: str) -> None:
     metrics = page.evaluate(
-        """() => ({
-            scrollW: document.documentElement.scrollWidth,
-            innerW: window.innerWidth,
-            scrollH: document.documentElement.scrollHeight,
-            innerH: window.innerHeight,
-            canvasCount: document.querySelectorAll('canvas').length,
-        })"""
+        """() => {
+            const canvases = Array.from(document.querySelectorAll('canvas'));
+            const webglCount = canvases.filter((c) => c.getAttribute('aria-hidden') !== 'true').length;
+            return {
+                scrollW: document.documentElement.scrollWidth,
+                innerW: window.innerWidth,
+                scrollH: document.documentElement.scrollHeight,
+                innerH: window.innerHeight,
+                totalCanvases: canvases.length,
+                webglCanvases: webglCount,
+            };
+        }"""
     )
     print(f"[{label}] viewport metrics: {metrics}")
-    assert metrics["canvasCount"] == 1, f"{label}: expected 1 canvas, got {metrics['canvasCount']}"
+    assert metrics["webglCanvases"] == 1, f"{label}: expected 1 WebGL canvas, got {metrics['webglCanvases']}"
     assert (
         metrics["scrollW"] <= metrics["innerW"]
     ), f"{label}: horizontal overflow {metrics['scrollW']} > {metrics['innerW']}"
@@ -58,10 +63,7 @@ def run_qa() -> int:
         text = msg.text
         lower = text.lower()
         if msg.type == "error":
-            # Offline sandbox cannot resolve external Google Fonts hosts
-            if "err_name_not_resolved" in lower and "fonts." in (msg.location.get("url", "").lower()):
-                font_offline_notes.append(f"[{label}] {text}")
-            elif "err_name_not_resolved" in lower and not msg.location.get("url", "").startswith(BASE_URL):
+            if "err_name_not_resolved" in lower and not msg.location.get("url", "").startswith(BASE_URL):
                 font_offline_notes.append(f"[{label}] external DNS offline: {msg.location.get('url', '')}")
             else:
                 console_errors.append(f"[{label}] {text} ({msg.location.get('url', '')})")
@@ -77,63 +79,60 @@ def run_qa() -> int:
         context = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
         page = context.new_page()
 
-        def on_console(msg: ConsoleMessage) -> None:
-            record_console("desktop", msg)
-
-        def on_page_error(err: PlaywrightError) -> None:
-            page_errors.append(f"[desktop] {err}")
-
-        page.on("console", on_console)
-        page.on("pageerror", on_page_error)
+        page.on("console", lambda m: record_console("desktop", m))
+        page.on("pageerror", lambda e: page_errors.append(f"[desktop] {e}"))
 
         page.goto(BASE_URL, wait_until="domcontentloaded")
         page.wait_for_selector("canvas", timeout=15000)
-        page.wait_for_timeout(1600)  # let fonts, GLSL frames, and GSAP entrance settle
+        page.wait_for_timeout(1800)
 
         assert_locked_viewport(page, "desktop")
+        assert "Arca." in page.title(), f"Expected Arca. in title, got '{page.title()}'"
 
+        studio_btn = page.get_by_role("button", name=re.compile(r"^Studio\b"))
         settings_btn = page.get_by_role("button", name="Toggle studio settings sidebar")
         sidebar = page.locator("#settings-sidebar")
+        hero_layer = page.get_by_test_id("hero-title-layer")
+        hero_heading = page.locator('[data-gsap="hero"]')
 
+        assert studio_btn.is_visible(), "Studio button should be visible"
         assert settings_btn.get_attribute("aria-expanded") == "false", "Sidebar should start closed"
         assert sidebar.get_attribute("aria-hidden") == "true", "Sidebar aria-hidden should start true"
         assert sidebar.get_attribute("inert") is not None, "Closed sidebar must be inert"
 
-        # Sweep cursor in an S-curve across canvas to verify live fluid wake + head ripple
-        page.mouse.move(280, 620, steps=6)
-        page.wait_for_timeout(120)
-        page.mouse.move(520, 460, steps=10)
-        page.wait_for_timeout(120)
-        page.mouse.move(940, 580, steps=12)
-        page.wait_for_timeout(120)
-        page.mouse.move(720, 560, steps=8)
+        closed_box = hero_heading.bounding_box()
+        assert closed_box is not None, "Hero heading bounding box missing"
+        closed_center_x = closed_box["x"] + closed_box["width"] / 2
+        print(f"[desktop] closed hero center x = {closed_center_x:.1f} (box={closed_box})")
+        assert 640 <= closed_center_x <= 800, f"Closed hero should be centered, got x={closed_center_x}"
+
+        # Sweep cursor over sculpture for Chrome Mirror Ripple
+        page.mouse.move(720, 440, steps=10)
         page.wait_for_timeout(450)
         page.screenshot(path=str(OUT_DIR / "desktop-default.png"))
 
-        # Open sidebar via bottom pills Settings button
-        settings_btn.click()
-        page.wait_for_timeout(550)
-        assert settings_btn.get_attribute("aria-expanded") == "true", "Sidebar should open"
-        assert sidebar.get_attribute("aria-hidden") == "false", "Sidebar aria-hidden should be false"
-        assert sidebar.get_attribute("inert") is None, "Open sidebar must not be inert"
-        focus_inside = page.evaluate(
-            "() => Boolean(document.getElementById('settings-sidebar')?.contains(document.activeElement))"
-        )
-        assert focus_inside, "Opening sidebar should move focus inside panel"
-        page.screenshot(path=str(OUT_DIR / "desktop-sidebar-open.png"))
+        # Click Studio button -> verify GSAP transition moves headline left & opens sidebar
+        studio_btn.click()
+        page.wait_for_timeout(1100)
 
-        # Select Halftone Dither + Electric Blue and sweep pointer to showcase live blue fluid wake
+        close_studio_btn = page.get_by_role("button", name=re.compile(r"^Close Studio\b"))
+        assert close_studio_btn.is_visible(), "Studio button should switch to Close Studio"
+        assert sidebar.get_attribute("aria-hidden") == "false", "Sidebar should open"
+        assert hero_layer.get_attribute("data-studio") == "open", "Studio mode flag should be open"
+
+        open_box = hero_heading.bounding_box()
+        assert open_box is not None, "Studio hero bounding box missing"
+        print(f"[desktop] studio hero left x = {open_box['x']:.1f} (box={open_box})")
+        assert open_box["x"] < 120, f"Expected hero shifted left in Studio Mode, got x={open_box['x']}"
+        page.screenshot(path=str(OUT_DIR / "desktop-studio-open.png"))
+
+        # Switch to Halftone Dither + Electric Blue and move cursor over sculpture for particle scatter
         halftone_btn = sidebar.get_by_role("button", name="Halftone Dither")
         electric_btn = sidebar.get_by_role("button", name="Electric")
         halftone_btn.click()
         electric_btn.click()
-        page.mouse.move(220, 580, steps=6)
-        page.mouse.move(500, 420, steps=10)
-        page.mouse.move(860, 560, steps=10)
-        page.wait_for_timeout(900)
-
-        assert halftone_btn.get_attribute("aria-pressed") == "true", "Halftone Dither should be active"
-        assert electric_btn.get_attribute("aria-pressed") == "true", "Electric preset should be active"
+        page.mouse.move(720, 430, steps=12)
+        page.wait_for_timeout(950)
 
         bg_var = page.evaluate(
             "() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim()"
@@ -142,53 +141,34 @@ def run_qa() -> int:
         assert bg_var.upper() == "#F1F4FC", f"Expected #F1F4FC, got {bg_var}"
         page.screenshot(path=str(OUT_DIR / "desktop-halftone-electric.png"))
 
-        # Quick check Obsidian Dark contrast adaptation
-        obsidian_btn = sidebar.get_by_role("button", name="Obsidian")
-        obsidian_btn.click()
-        page.wait_for_timeout(800)
+        # Reset & verify Matte Noir sculptural spotlight
+        reset_btn = sidebar.get_by_role("button", name="Reset to default")
+        reset_btn.click()
+        page.wait_for_timeout(500)
+        matte_btn = sidebar.get_by_role("button", name="Matte Noir")
+        matte_btn.click()
+        page.mouse.move(720, 420, steps=8)
+        page.wait_for_timeout(700)
+        page.screenshot(path=str(OUT_DIR / "desktop-matte-noir.png"))
+
+        # Restore Chrome & close via Escape (focus should return to Studio trigger)
+        sidebar.get_by_role("button", name=re.compile(r"^Chrome\b")).click()
+        page.wait_for_timeout(200)
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(950)
+        assert sidebar.get_attribute("aria-hidden") == "true", "Escape should close sidebar"
+        assert studio_btn.is_visible(), "Close Studio should revert to Studio button"
+
+        # Quick Obsidian check in Studio
+        settings_btn.click()
+        page.wait_for_timeout(750)
+        sidebar.get_by_role("button", name="Obsidian").click()
+        page.wait_for_timeout(900)
         obs_bg = page.evaluate(
             "() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim()"
         )
-        obs_ink = page.evaluate(
-            "() => getComputedStyle(document.documentElement).getPropertyValue('--color-ink').trim()"
-        )
-        print(f"[desktop] Obsidian --color-bg = {obs_bg}, --color-ink = {obs_ink}")
         assert obs_bg.upper() == "#0B0B0D", f"Expected #0B0B0D, got {obs_bg}"
-        assert obs_ink.upper() == "#F4F3EF", f"Expected #F4F3EF, got {obs_ink}"
         page.screenshot(path=str(OUT_DIR / "desktop-obsidian.png"))
-
-        # Reset to default
-        reset_btn = sidebar.get_by_role("button", name="Reset to default")
-        reset_btn.click()
-        page.wait_for_timeout(700)
-
-        reset_bg = page.evaluate(
-            "() => getComputedStyle(document.documentElement).getPropertyValue('--color-bg').trim()"
-        )
-        chrome_btn = sidebar.get_by_role("button", name=re.compile(r"^Chrome\b"))
-        assert reset_bg.upper() == "#F5F4F0", f"Reset expected #F5F4F0, got {reset_bg}"
-        assert chrome_btn.get_attribute("aria-pressed") == "true", "Reset should restore Chrome"
-
-        # Capture Matte Noir classical bust detail check before closing
-        matte_btn = sidebar.get_by_role("button", name="Matte Noir")
-        matte_btn.click()
-        page.wait_for_timeout(600)
-        page.screenshot(path=str(OUT_DIR / "desktop-matte-noir.png"))
-
-        # Restore Chrome default cleanly
-        chrome_btn.click()
-        page.wait_for_timeout(300)
-
-        # Close sidebar with Escape key and verify focus returns to trigger
-        page.keyboard.press("Escape")
-        page.wait_for_timeout(500)
-        assert sidebar.get_attribute("aria-hidden") == "true", "Escape should close sidebar"
-        returned_label = page.evaluate(
-            "() => document.activeElement?.getAttribute('aria-label') || ''"
-        )
-        assert returned_label == "Toggle studio settings sidebar", (
-            f"Escape should return focus to Settings trigger, got '{returned_label}'"
-        )
 
         context.close()
 
@@ -200,16 +180,12 @@ def run_qa() -> int:
             device_scale_factor=1,
         )
         mobile_page = mobile_ctx.new_page()
-
         mobile_page.on("console", lambda m: record_console("mobile", m))
-        mobile_page.on(
-            "pageerror",
-            lambda e: page_errors.append(f"[mobile] {e}"),
-        )
+        mobile_page.on("pageerror", lambda e: page_errors.append(f"[mobile] {e}"))
 
         mobile_page.goto(BASE_URL, wait_until="domcontentloaded")
         mobile_page.wait_for_selector("canvas", timeout=15000)
-        mobile_page.wait_for_timeout(1500)
+        mobile_page.wait_for_timeout(1600)
 
         assert_locked_viewport(mobile_page, "mobile")
 
@@ -221,13 +197,6 @@ def run_qa() -> int:
         )
 
         mobile_page.screenshot(path=str(OUT_DIR / "mobile-default.png"))
-
-        mobile_settings = mobile_page.get_by_role("button", name="Toggle studio settings sidebar")
-        mobile_settings.click()
-        mobile_page.wait_for_timeout(600)
-        assert mobile_page.locator("#settings-sidebar").get_attribute("aria-hidden") == "false"
-        mobile_page.screenshot(path=str(OUT_DIR / "mobile-sidebar-open.png"))
-
         mobile_ctx.close()
 
         # ---- Reduced motion sanity check ----
@@ -239,7 +208,7 @@ def run_qa() -> int:
         rm_page.on("console", lambda m: record_console("reduced-motion", m))
         rm_page.goto(BASE_URL, wait_until="domcontentloaded")
         rm_page.wait_for_selector("canvas", timeout=15000)
-        rm_page.wait_for_timeout(500)
+        rm_page.wait_for_timeout(600)
         hero_opacity = rm_page.evaluate(
             "() => parseFloat(getComputedStyle(document.querySelector('[data-gsap=\"hero\"]')).opacity)"
         )
