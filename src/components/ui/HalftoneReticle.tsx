@@ -21,7 +21,8 @@ export function HalftoneReticle() {
           el.style.opacity = '1';
           el.style.transform = `translate3d(${touchTelemetry.screenX.toFixed(1)}px, ${touchTelemetry.screenY.toFixed(1)}px, 0)`;
           if (coords) {
-            coords.textContent = `${touchTelemetry.localX.toFixed(2)}  ${touchTelemetry.localY.toFixed(2)}  ${touchTelemetry.localZ.toFixed(2)}`;
+            const fmt = (n: number): string => `${n >= 0 ? '+' : ''}${n.toFixed(2)}`;
+            coords.textContent = `${fmt(touchTelemetry.localX)}  ${fmt(touchTelemetry.localY)}  ${fmt(touchTelemetry.localZ)}`;
           }
         } else {
           el.style.opacity = '0';
@@ -40,19 +41,25 @@ export function HalftoneReticle() {
     <div
       ref={reticleRef}
       aria-hidden="true"
-      className="pointer-events-none fixed left-0 top-0 z-30 -ml-3 -mt-3 flex items-center gap-2 transition-opacity duration-150"
+      className="pointer-events-none fixed left-0 top-0 z-30 -ml-5 -mt-5 flex items-center transition-opacity duration-150"
       style={{ opacity: 0, willChange: 'transform, opacity' }}
     >
-      <div className="relative h-6 w-6">
-        <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-accent/80" />
-        <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-accent/80" />
-        <span className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-accent" />
+      {/* Target corner brackets + circular cursor ring (Gather-style TRACK/MARKS HUD) */}
+      <div className="relative h-10 w-10">
+        <span className="absolute left-0 top-0 h-2 w-2 border-l border-t border-accent/75" />
+        <span className="absolute right-0 top-0 h-2 w-2 border-r border-t border-accent/75" />
+        <span className="absolute bottom-0 left-0 h-2 w-2 border-b border-l border-accent/75" />
+        <span className="absolute bottom-0 right-0 h-2 w-2 border-b border-r border-accent/75" />
+        <span className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-accent/90" />
+        <span className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent" />
       </div>
+      {/* Thin hairline link leading to signed 3D coordinate readout */}
+      <span className="h-px w-4 bg-accent/55" />
       <span
         ref={coordsRef}
-        className="tabular-mono whitespace-nowrap rounded-full border border-ink/15 bg-canvas/85 px-2 py-0.5 text-[10px] tracking-tight text-ink backdrop-blur-sm"
+        className="tabular-mono whitespace-nowrap rounded-sm border border-ink/20 bg-canvas/85 px-1.5 py-0.5 text-[10px] tracking-tight text-ink backdrop-blur-sm"
       >
-        0.00  0.00  0.00
+        +0.00  +0.00  +0.00
       </span>
     </div>
   );

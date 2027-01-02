@@ -237,6 +237,9 @@ function InteractiveHeadMeshes({
     [geometries, isCoarsePointer]
   );
 
+  const trailVelocityUniform = useMemo(() => ({ value: new THREE.Vector3(0.4, 0.05, 0) }), []);
+  const gatherStrengthUniform = useMemo(() => ({ value: 0 }), []);
+
   const particleMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -245,7 +248,10 @@ function InteractiveHeadMeshes({
           uPixelRatio: { value: gl.getPixelRatio() },
           uActiveOpacity: { value: 0 },
           uTouchPoint: uniforms.uTouchPoint,
-          uTouchStrength: uniforms.uTouchStrength,
+          uTouchVelocity: uniforms.uTouchVelocity,
+          uTrailVelocity: trailVelocityUniform,
+          uTrailLag: { value: 0.0 },
+          uTouchStrength: gatherStrengthUniform,
           uTouchRadius: uniforms.uTouchRadius,
           uTouchIntensity: uniforms.uTouchIntensity,
           uInkColor: uniforms.uInkColor,
@@ -257,7 +263,33 @@ function InteractiveHeadMeshes({
         depthWrite: false,
         toneMapped: false,
       }),
-    [gl, uniforms]
+    [gl, uniforms, trailVelocityUniform, gatherStrengthUniform]
+  );
+
+  const particleTrailMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: uniforms.uTime,
+          uPixelRatio: { value: gl.getPixelRatio() },
+          uActiveOpacity: { value: 0 },
+          uTouchPoint: uniforms.uTouchPoint,
+          uTouchVelocity: uniforms.uTouchVelocity,
+          uTrailVelocity: trailVelocityUniform,
+          uTrailLag: { value: 1.0 },
+          uTouchStrength: gatherStrengthUniform,
+          uTouchRadius: uniforms.uTouchRadius,
+          uTouchIntensity: uniforms.uTouchIntensity,
+          uInkColor: uniforms.uInkColor,
+          uAccentColor: uniforms.uAccentColor,
+        },
+        vertexShader: halftoneParticlesVertexShader,
+        fragmentShader: halftoneParticlesFragmentShader,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [gl, uniforms, trailVelocityUniform, gatherStrengthUniform]
   );
 
   const hoveredRef = useRef(false);
@@ -285,9 +317,10 @@ function InteractiveHeadMeshes({
       disposeMaterials(materials);
       particleGeometry.dispose();
       particleMaterial.dispose();
+      particleTrailMaterial.dispose();
       touchTelemetry.active = false;
     };
-  }, [materials, particleGeometry, particleMaterial]);
+  }, [materials, particleGeometry, particleMaterial, particleTrailMaterial]);
 
   const updateTouchFromEvent = (event: ThreeEvent<PointerEvent>): void => {
     event.stopPropagation();
@@ -316,7 +349,9 @@ function InteractiveHeadMeshes({
 
     elapsedRef.current += delta * (prefersReducedMotion ? 0.15 : Math.max(0.25, speed));
     uniforms.uTime.value = elapsedRef.current;
-    particleMaterial.uniforms.uPixelRatio.value = gl.getPixelRatio();
+    const dpr = gl.getPixelRatio();
+    particleMaterial.uniforms.uPixelRatio.value = dpr;
+    particleTrailMaterial.uniforms.uPixelRatio.value = dpr;
 
     // Update active material & shader mode index without React re-renders
     if (activeLookRef.current !== store.look) {
@@ -329,14 +364,16 @@ function InteractiveHeadMeshes({
     }
     uniforms.uLookMode.value = LOOK_MODE_INDEX[store.look] ?? 0;
 
-    // Fade GPU scatter particles smoothly in only for halftone-dither
+    // Fade GPU scatter particles & trailing ribbon echo smoothly in only for halftone-dither
     const desiredParticleOpacity = store.look === 'halftone-dither' ? 1 : 0;
-    particleMaterial.uniforms.uActiveOpacity.value = THREE.MathUtils.damp(
+    const nextOpacity = THREE.MathUtils.damp(
       particleMaterial.uniforms.uActiveOpacity.value,
       desiredParticleOpacity,
       7.0,
       delta
     );
+    particleMaterial.uniforms.uActiveOpacity.value = nextOpacity;
+    particleTrailMaterial.uniforms.uActiveOpacity.value = nextOpacity;
 
     const desiredLiquid = store.look === 'liquid-metal' ? 1.0 : 0.0;
     uniforms.uLiquidAmount.value = THREE.MathUtils.damp(
@@ -364,12 +401,19 @@ function InteractiveHeadMeshes({
     tintScratch.copy(targetAccent).lerp(MATTE_SHEEN_BASE, 0.45);
     materials['matte-noir'].sheenColor.lerp(tintScratch, colorLerp);
 
-    // Tactile touch point + viscous drag velocity (for mercury)
+    // Tactile touch point + viscous drag velocity + slower-decaying trail ribbon (GATHER)
     const touchActive = store.touch.enabled && hoveredRef.current;
     uniforms.uTouchStrength.value = THREE.MathUtils.damp(
       uniforms.uTouchStrength.value,
       touchActive ? 1.0 : 0.0,
       touchActive ? 9.5 : 4.0,
+      delta
+    );
+    // Slower release decay in halftone-dither so particles linger & re-coalesce like Gather
+    gatherStrengthUniform.value = THREE.MathUtils.damp(
+      gatherStrengthUniform.value,
+      touchActive ? 1.0 : 0.0,
+      touchActive ? 10.5 : 2.1,
       delta
     );
     uniforms.uTouchIntensity.value = THREE.MathUtils.damp(
@@ -393,6 +437,11 @@ function InteractiveHeadMeshes({
       .divideScalar(Math.max(delta, 0.008))
       .multiplyScalar(0.18);
     uniforms.uTouchVelocity.value.lerp(rawVelocityScratch, 1 - Math.exp(-delta * 8.0));
+    // Trail velocity retains swipe direction smoothly so ribbons stream before settling
+    trailVelocityUniform.value.lerp(
+      rawVelocityScratch,
+      1 - Math.exp(-delta * (touchActive && rawVelocityScratch.lengthSq() > 0.002 ? 4.8 : 1.6))
+    );
 
     // Feed non-reactive tracking reticle telemetry when hovering in halftone-dither mode
     if (touchActive && store.look === 'halftone-dither') {
@@ -479,10 +528,15 @@ function InteractiveHeadMeshes({
         />
       ))}
 
-      {/* GPU halftone scatter particle layer — fades in exclusively in halftone-dither mode */}
+      {/* GPU halftone scatter particle layer + lagging wind-ribbon echo layer */}
       <points
         geometry={particleGeometry}
         material={particleMaterial}
+        frustumCulled={false}
+      />
+      <points
+        geometry={particleGeometry}
+        material={particleTrailMaterial}
         frustumCulled={false}
       />
     </group>

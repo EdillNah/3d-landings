@@ -236,6 +236,7 @@ export const halftoneVertexShader = /* glsl */ `
 export const halftoneFragmentShader = /* glsl */ `
   uniform float uTime;
   uniform vec3 uTouchPoint;
+  uniform vec3 uTouchVelocity;
   uniform float uTouchStrength;
   uniform float uTouchRadius;
   uniform float uTouchIntensity;
@@ -323,14 +324,19 @@ export const halftoneFragmentShader = /* glsl */ `
 
     float luminance = clamp(0.05 + key * 0.78 + fill + bounce + spec + rim * 0.24, 0.0, 1.0);
 
-    // Touch dispersion field around hovered cursor point
+    // Touch dispersion field around hovered cursor point (radial splash + directional drag)
     float touchDist = length(vLocalPos - uTouchPoint);
     float radius = max(uTouchRadius, 0.08);
     float touchActive = clamp(uTouchStrength * uTouchIntensity, 0.0, 2.0);
-    float touchMask = exp(-(touchDist * touchDist) / (radius * radius * 0.42)) * touchActive;
-    float scatterBreak = smoothstep(0.0, radius * 0.62, touchDist);
+    float touchMask = exp(-(touchDist * touchDist) / (radius * radius * 0.44)) * touchActive;
+    float scatterBreak = smoothstep(0.0, radius * 0.68, touchDist);
 
-    // Push screen-space grain outward from touch point with gentle organic curl
+    // Directional velocity streak field inspired by fluid halftone/particle wind trails
+    float velSpeed = length(uTouchVelocity.xy);
+    vec2 velDir = velSpeed > 0.002 ? normalize(uTouchVelocity.xy) : vec2(1.0, 0.0);
+    float velBoost = clamp(velSpeed * 1.9, 0.0, 1.4);
+
+    // Push screen-space grain along drag vector + radial outward splash + gentle organic curl
     vec2 screenPos = gl_FragCoord.xy;
     vec2 dirFromTouch = normalize(vLocalPos.xy - uTouchPoint.xy + vec2(0.0001));
     float slowDrift = uTime * 0.08;
@@ -338,15 +344,17 @@ export const halftoneFragmentShader = /* glsl */ `
       fbm3(screenPos * 0.018 + vec2(slowDrift, -slowDrift)),
       fbm3(screenPos * 0.018 + vec2(9.4 - slowDrift, 4.2 + slowDrift))
     ) - 0.5;
-    vec2 warpedScreen = screenPos + dirFromTouch * touchMask * 26.0 + swirl * (3.5 + touchMask * 16.0);
+    vec2 dragWarp = velDir * velBoost * 38.0 * touchMask;
+    vec2 warpedScreen = screenPos + dirFromTouch * touchMask * 22.0 + dragWarp + swirl * (3.5 + touchMask * 18.0);
 
     // Organic dispersion field anchored subtly to surface + screen for realistic ink bleed
     float macroCloud = fbm3(warpedScreen * 0.022 + vLocalPos.xy * 1.65);
     float microCloud = fbm3(warpedScreen * 0.085 - vLocalPos.yz * 2.4);
     float cloudBias = (macroCloud - 0.5) * 0.34 + (microCloud - 0.5) * 0.22;
 
-    // Right at touch epicenter, thin the core slightly so GPU particles visibly break free
-    float liftVoid = mix(1.0, scatterBreak * 0.72 + 0.28, clamp(touchActive * 0.85, 0.0, 1.0));
+    // Right at touch epicenter, thin the surface tone strongly so GPU particle ribbons tear free
+    float shearThin = mix(1.0, scatterBreak * 0.58 + 0.42 - velBoost * 0.14 * touchMask, clamp(touchActive * 0.9, 0.0, 1.0));
+    float liftVoid = clamp(shearThin, 0.14, 1.0);
     float rawInk = pow(clamp(1.0 - luminance, 0.0, 1.0), 1.12);
 
     // Spread tonal transition into a wide, misty, dispersed gradient band
@@ -394,7 +402,8 @@ export const halftoneFragmentShader = /* glsl */ `
 
 /**
  * GPU scatter particle layer (THREE.Points) active exclusively on halftone-dither.
- * Fine stippled dust vertices lift radially + swirl with curl drift away from uTouchPoint.
+ * Supports directional velocity ribbon trails (SPLASH / DRIFT / TRAILS) and smooth
+ * re-coalescing (GATHER) back into the resting sculpture silhouette.
  */
 export const halftoneParticlesVertexShader = /* glsl */ `
   attribute float aSeed;
@@ -404,6 +413,9 @@ export const halftoneParticlesVertexShader = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uActiveOpacity;
   uniform vec3 uTouchPoint;
+  uniform vec3 uTouchVelocity;
+  uniform vec3 uTrailVelocity;
+  uniform float uTrailLag;
   uniform float uTouchStrength;
   uniform float uTouchRadius;
   uniform float uTouchIntensity;
@@ -411,34 +423,58 @@ export const halftoneParticlesVertexShader = /* glsl */ `
   varying float vScatter;
   varying float vAlpha;
   varying float vSeed;
+  varying float vTrail;
 
   void main() {
     float dist = length(position - uTouchPoint);
-    float radius = max(uTouchRadius * 1.35, 0.16);
-    float influence = exp(-(dist * dist) / (radius * radius * 0.48));
+    float radius = max(uTouchRadius * 1.48, 0.18);
+    float influence = exp(-(dist * dist) / (radius * radius * 0.52));
     float scatterAmt = influence * uTouchStrength * uTouchIntensity;
 
-    // Radial dispersion outward + fine organic curl drift in 3D space
-    vec3 away = normalize(position - uTouchPoint + aNormal * 0.38 + vec3(0.0001));
-    float phase = uTime * 2.4 + aSeed * 6.2831;
+    // Dominant directional flow from pointer sweep (falls back to gentle rightward drift like wind ribbons)
+    float speed = length(uTrailVelocity);
+    vec3 flowDir = speed > 0.015 ? normalize(uTrailVelocity) : vec3(0.94, 0.14, 0.30);
+    float flowPower = clamp(speed * 1.65, 0.0, 1.85);
+
+    // Individual particle variation creates uneven layered streaks rather than a rigid shell
+    float layerVar = 0.35 + aSeed * 1.25;
+    float lagOffset = uTrailLag * (0.28 + aSeed * 0.52);
+
+    // Radial splash outward + organic curl turbulence + directional ribbon drag
+    vec3 away = normalize(position - uTouchPoint + aNormal * 0.35 + vec3(0.0001));
+    float phase = uTime * 2.15 + aSeed * 6.2831;
     vec3 curl = vec3(
-      sin(phase + position.y * 4.8),
-      cos(phase * 0.9 + position.x * 5.2),
-      sin(phase * 1.2 + position.z * 4.1)
+      sin(phase + position.y * 4.5),
+      cos(phase * 0.85 + position.x * 4.8),
+      sin(phase * 1.15 + position.z * 3.9)
     );
 
-    // Subtle persistent atmospheric dust around the sculpture contour even at rest
-    float ambientDrift = (0.006 + 0.018 * aSeed * (0.5 + 0.5 * sin(uTime * 1.4 + aSeed * 18.0))) * uActiveOpacity;
+    // Directional wind-ribbon push (stronger on higher-lag trail pass)
+    vec3 streakPush = flowDir * (0.14 + flowPower * 0.58 + lagOffset * 0.55) * layerVar;
+    vec3 radialSplash = away * (0.16 + aSeed * 0.28) * (1.0 - uTrailLag * 0.35);
+    vec3 swirlDrift = curl * (0.08 + aSeed * 0.11 + uTrailLag * 0.08);
+
+    // Subtle persistent atmospheric dust along the sculpture even at rest
+    float ambientDrift = (0.006 + 0.018 * aSeed * (0.5 + 0.5 * sin(uTime * 1.3 + aSeed * 18.0))) * uActiveOpacity;
     vec3 displaced = position
       + aNormal * ambientDrift
-      + (away * (0.24 + aSeed * 0.48) + curl * (0.12 + aSeed * 0.12)) * scatterAmt;
+      + (streakPush + radialSplash + swirlDrift) * scatterAmt;
 
-    vScatter = clamp(scatterAmt * 1.35, 0.0, 1.0);
+    // Slight trailing wake along negative instant velocity for silky motion feel
+    displaced -= uTouchVelocity * (uTrailLag * 0.24 * layerVar) * scatterAmt;
+
+    vScatter = clamp(scatterAmt * 1.25, 0.0, 1.0);
     vSeed = aSeed;
-    vAlpha = uActiveOpacity * (0.18 + 0.24 * aSeed + 0.58 * vScatter);
+    vTrail = uTrailLag;
+
+    // Trail echo stays subtle and fades gently into background distance
+    float trailFade = mix(1.0, 0.52 * (0.4 + 0.6 * vScatter), uTrailLag);
+    float distTaper = 1.0 - smoothstep(0.65, 1.65, length(displaced - position));
+    vAlpha = uActiveOpacity * trailFade * distTaper * (0.16 + 0.24 * aSeed + 0.64 * vScatter);
 
     vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
-    float baseSize = (0.95 + aSeed * 1.35 + vScatter * 2.6) * uPixelRatio;
+    float trailShrink = mix(1.0, 0.72, uTrailLag);
+    float baseSize = (0.9 + aSeed * 1.25 + vScatter * 2.4) * trailShrink * uPixelRatio;
     gl_PointSize = baseSize * (4.2 / max(-mvPosition.z, 0.8));
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -451,16 +487,17 @@ export const halftoneParticlesFragmentShader = /* glsl */ `
   varying float vScatter;
   varying float vAlpha;
   varying float vSeed;
+  varying float vTrail;
 
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d = length(c);
     if (d > 0.5) discard;
 
-    // Crisp stipple grain specks instead of large soft blobs
-    float edge = 0.24 + vSeed * 0.16;
-    float alpha = (1.0 - smoothstep(edge, 0.48, d)) * vAlpha;
-    vec3 color = mix(uInkColor, uAccentColor, 0.35 + vScatter * 0.45);
+    // Crisp pinpoint grain with slightly softer tail on trailing echo layer
+    float innerEdge = mix(0.22 + vSeed * 0.14, 0.12 + vSeed * 0.1, vTrail);
+    float alpha = (1.0 - smoothstep(innerEdge, 0.48, d)) * vAlpha;
+    vec3 color = mix(uInkColor, uAccentColor, 0.30 + vScatter * 0.48 + vTrail * 0.16);
     gl_FragColor = vec4(color, alpha);
     #include <colorspace_fragment>
   }
